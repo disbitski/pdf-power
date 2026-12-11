@@ -7,6 +7,14 @@ A fast, lightweight PDF viewer for Windows 11. View only: no editing. Black and 
 - **Opens at best fit:** the window starts maximized and the whole first page fills the window height.
 - **Doesn't lock the file:** you can overwrite or delete a PDF while it is open (files over 256 MB are read from disk instead).
 
+## Real-world reading
+
+I use PDF Power to read my subscription to [COMPUTE!'s Gazette](https://www.computesgazette.com/), including the December 2026 issue. It is one of the real PDFs I read with the app, not a generated sample document.
+
+Interested in the magazine? [Learn more and subscribe to COMPUTE!'s Gazette](https://www.computesgazette.com/subscribe/).
+
+The magazine PDF is not included in this repository.
+
 ## Install
 
 Double-click **`Install.cmd`**. It builds the app if needed, then installs it for your user account (no admin):

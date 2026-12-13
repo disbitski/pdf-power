@@ -1,5 +1,5 @@
 # Installs PDF Power for the current user (no admin needed) and registers it for .pdf files.
-#   - copies PDFPower.exe to %LOCALAPPDATA%\Programs\PDF Power
+#   - copies PDFPower.exe and pdfium.dll to %LOCALAPPDATA%\Programs\PDF Power
 #   - registers it as a .pdf handler, adds a Start menu shortcut and an entry in Settings > Apps
 #   - opens Settings so you can make it the default for .pdf (Windows requires you to click that yourself)
 param([switch]$NoSettings)
@@ -17,6 +17,7 @@ $exe     = Join-Path $dir 'PDFPower.exe'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 try {
     Copy-Item $source $exe -Force
+    Copy-Item (Join-Path $root 'bin\pdfium.dll') (Join-Path $dir 'pdfium.dll') -Force
 } catch {
     throw "Could not replace $exe. Close all PDF Power windows and run the installer again."
 }

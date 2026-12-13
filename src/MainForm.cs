@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -15,7 +17,9 @@ namespace PdfPower
         readonly MenuStrip menu;
         readonly PdfView view;
         readonly StatusBar status;
-        readonly ToolStripMenuItem printItem, fullscreenItem;
+        readonly ToolStripMenuItem printItem, fullscreenItem, thumbsItem, sheetItem;
+        bool busy;            // generating thumbnails or a cover sheet
+        string busyText;      // progress shown in the status bar
         Task<PdfDoc> pendingOpen;
         string pendingPath;
 
@@ -63,6 +67,11 @@ namespace PdfPower
             Add(file, "&Open...", "Ctrl+O", OpenDialog);
             printItem = Add(file, "&Print...", "Ctrl+P", Print);
             file.DropDownItems.Add(new ToolStripSeparator());
+            thumbsItem = Submenu(file, "Generate &Thumbnails");
+            Add(thumbsItem, "For a &Folder...", "", GenerateThumbnailsForFolder);
+            Add(thumbsItem, "For &Files...", "", GenerateThumbnailsForFiles);
+            sheetItem = Add(file, "Create &Cover Sheet...", "", CreateCoverSheet);
+            file.DropDownItems.Add(new ToolStripSeparator());
             Add(file, "&Quit", "Ctrl+Q", Close);
 
             var v = MenuHeader("&View");
@@ -101,6 +110,15 @@ namespace PdfPower
             dd.ShowImageMargin = false;
             dd.BackColor = Theme.Surface;
             dd.Font = Theme.UiFont(10);
+            return item;
+        }
+
+        ToolStripMenuItem Submenu(ToolStripMenuItem parent, string text)
+        {
+            ToolStripMenuItem item = MenuHeader(text);
+            item.Padding = new Padding(4, 3, 4, 3);
+            item.DropDown.Renderer = menu.Renderer;
+            parent.DropDownItems.Add(item);
             return item;
         }
 
@@ -201,6 +219,8 @@ namespace PdfPower
                     PdfDoc d = await attempt;
                     view.SetDocument(d);
                     Text = d.FileName + " - PDF Power";
+                    // Give File Explorer this PDF's cover thumbnail if it doesn't have one yet.
+                    if (ExplorerThumbnails.HandlerInstalled) ExplorerThumbnails.EnsureInBackground(d.FilePath);
                     view.Focus();
                     UpdateStatus();
                     return;
@@ -290,7 +310,189 @@ namespace PdfPower
                 status.Left_ = view.Document.FileName;
                 status.Right_ = "Page " + (view.CurrentPage + 1) + " of " + view.PageCount + "     " + view.ZoomPercent + "%";
             }
+            if (busyText != null) status.Left_ = busyText;
             status.Invalidate();
+        }
+
+        // ------------------------------------------------------------------ thumbnails and cover sheets
+
+        string CurrentFolder()
+        {
+            return view.Document != null ? Path.GetDirectoryName(view.Document.FilePath) : null;
+        }
+
+        void GenerateThumbnailsForFolder()
+        {
+            if (!CheckThumbnailHandler()) return;
+            string folder = FolderPicker.Pick(Handle, "Generate thumbnails for every PDF in a folder and its subfolders", CurrentFolder());
+            if (folder != null) GenerateThumbnails(() => ExplorerThumbnails.PdfsIn(folder));
+        }
+
+        void GenerateThumbnailsForFiles()
+        {
+            if (!CheckThumbnailHandler()) return;
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Generate thumbnails for PDFs";
+                dlg.Filter = "PDF documents (*.pdf)|*.pdf";
+                dlg.Multiselect = true;
+                if (CurrentFolder() != null) dlg.InitialDirectory = CurrentFolder();
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                var files = new List<string>(dlg.FileNames);
+                GenerateThumbnails(() => files);
+            }
+        }
+
+        bool CheckThumbnailHandler()
+        {
+            if (ExplorerThumbnails.HandlerInstalled) return true;
+            MessageBox.Show(this, "File Explorer thumbnails need PDF Power to be installed.\n\nRun Install.cmd in the PDF Power folder, then try again.",
+                "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
+        void GenerateThumbnails(Func<List<string>> findFiles)
+        {
+            RunInBackground(progress =>
+            {
+                progress("Finding PDFs...");
+                List<string> files = findFiles();
+                var failed = new List<string>();
+                for (int i = 0; i < files.Count; i++)
+                {
+                    progress("Generating thumbnails: " + (i + 1) + " of " + files.Count);
+                    if (!ExplorerThumbnails.Ensure(files[i])) failed.Add(Path.GetFileName(files[i]));
+                }
+                OnUi(() =>
+                {
+                    string msg;
+                    if (files.Count == 0) msg = "No PDFs found.";
+                    else
+                    {
+                        msg = "Cover thumbnails are ready for " + (files.Count - failed.Count) + " of " + files.Count + " PDFs.\n\n" +
+                              "File Explorer shows them in Medium icons view or larger. If the folder is already open, press F5.";
+                        if (failed.Count > 0) msg += "\n\nNo cover for these (password-protected or damaged):\n" + NameList(failed);
+                    }
+                    MessageBox.Show(this, msg, "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                });
+            });
+        }
+
+        void CreateCoverSheet()
+        {
+            string folder = FolderPicker.Pick(Handle, "Create a cover sheet of every PDF in a folder", CurrentFolder());
+            if (folder == null) return;
+            List<string> files;
+            try { files = CoverSheet.PdfsIn(folder); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Could not read the folder.\n\n" + ex.Message, "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (files.Count == 0)
+            {
+                MessageBox.Show(this, "There are no PDFs in that folder.", "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string title = Path.GetFileName(folder.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(title)) title = folder;
+            string target;
+            using (var dlg = new SaveFileDialog())
+            {
+                dlg.Title = "Save cover sheet";
+                dlg.Filter = "JPEG image (*.jpg)|*.jpg|PNG image (*.png)|*.png";
+                dlg.InitialDirectory = folder;
+                dlg.FileName = title + " covers.jpg";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                target = dlg.FileName;
+            }
+
+            RunInBackground(progress =>
+            {
+                int cellW = CoverSheet.CellWidthFor(files.Count);
+                var covers = new List<CoverSheet.Cover>();
+                try
+                {
+                    for (int i = 0; i < files.Count; i++)
+                    {
+                        progress("Cover sheet: reading " + (i + 1) + " of " + files.Count);
+                        covers.Add(CoverSheet.Load(files[i], cellW, AskPasswordOnUi));
+                    }
+                    progress("Cover sheet: saving...");
+                    CoverSheet.Save(covers, title, cellW, target);
+                }
+                finally
+                {
+                    foreach (CoverSheet.Cover c in covers) c.Dispose();
+                }
+                OnUi(() =>
+                {
+                    if (MessageBox.Show(this, "Saved a cover sheet of " + files.Count + " PDFs to\n" + target + "\n\nOpen it now?",
+                            "PDF Power", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    {
+                        try { Process.Start(target); } catch { }
+                    }
+                });
+            });
+        }
+
+        string AskPasswordOnUi(string fileName, bool retry)
+        {
+            string pw = null;
+            OnUi(() => pw = PasswordDialog.Ask(this, fileName, retry));
+            return pw;
+        }
+
+        static string NameList(List<string> names)
+        {
+            const int Max = 10;
+            string s = string.Join("\n", names.GetRange(0, Math.Min(Max, names.Count)));
+            if (names.Count > Max) s += "\n...and " + (names.Count - Max) + " more";
+            return s;
+        }
+
+        /// <summary>Runs work on a background STA thread (shell COM needs one), with progress shown in the status bar.</summary>
+        void RunInBackground(Action<Action<string>> work)
+        {
+            if (busy) return;
+            busy = true;
+            thumbsItem.Enabled = sheetItem.Enabled = false;
+            Action<string> progress = text => OnUi(() => { busyText = text; UpdateStatus(); });
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    work(progress);
+                }
+                catch (Exception ex)
+                {
+                    OnUi(() => MessageBox.Show(this, ex.Message, "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+                }
+                finally
+                {
+                    OnUi(() =>
+                    {
+                        busy = false;
+                        busyText = null;
+                        thumbsItem.Enabled = sheetItem.Enabled = true;
+                        UpdateStatus();
+                    });
+                }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void OnUi(Action a)
+        {
+            try
+            {
+                if (!IsDisposed && IsHandleCreated) Invoke(a);
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
 
         // ------------------------------------------------------------------ print

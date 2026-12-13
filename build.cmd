@@ -30,7 +30,11 @@ echo Compiling PDF Power...
   /r:"%WM%\Windows.Foundation.winmd" /r:"%WM%\Windows.Data.winmd" /r:"%WM%\Windows.Storage.winmd" /r:"%WM%\Windows.Graphics.winmd" ^
   src\*.cs || exit /b 1
 
+echo Compiling the File Explorer thumbnail handler...
+"%CSC%" /nologo /optimize+ /target:library /platform:x64 /out:bin\PDFPowerThumbs.dll ^
+  src\thumbs\*.cs src\PdfiumNative.cs || exit /b 1
+
 rem PDFium (Chrome's PDF engine) does the rendering; the Windows engine is the fallback without it.
 copy /y third_party\pdfium\pdfium.dll bin\ >nul || exit /b 1
 
-echo Built %~dp0bin\PDFPower.exe (+ pdfium.dll)
+echo Built %~dp0bin\PDFPower.exe (+ PDFPowerThumbs.dll, pdfium.dll)

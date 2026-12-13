@@ -1,6 +1,6 @@
 # Installs PDF Power for the current user (no admin needed) and registers it for .pdf files.
-#   - copies PDFPower.exe and pdfium.dll to %LOCALAPPDATA%\Programs\PDF Power
-#   - registers it as a .pdf handler, adds a Start menu shortcut and an entry in Settings > Apps
+#   - copies PDFPower.exe, PDFPowerThumbs.dll and pdfium.dll to %LOCALAPPDATA%\Programs\PDF Power
+#   - registers it as a .pdf handler and as File Explorer's .pdf thumbnail handler (cover pages), adds a Start menu shortcut and an entry in Settings > Apps
 #   - opens Settings so you can make it the default for .pdf (Windows requires you to click that yourself)
 param([switch]$NoSettings)
 
@@ -15,11 +15,24 @@ $dir     = Join-Path $env:LOCALAPPDATA 'Programs\PDF Power'
 $exe     = Join-Path $dir 'PDFPower.exe'
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-try {
+
+# Explorer's thumbnail process (dllhost) keeps the thumbnail handler loaded for a while; stop only the
+# ones that have it loaded so its files can be replaced. Explorer starts a new one when it needs it.
+function Stop-ThumbnailHosts {
+    Get-Process dllhost -ErrorAction SilentlyContinue |
+        Where-Object { try { $_.Modules.FileName -like "$dir\*" } catch { $false } } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+function Copy-AppFiles {
     Copy-Item $source $exe -Force
-    Copy-Item (Join-Path $root 'bin\pdfium.dll') (Join-Path $dir 'pdfium.dll') -Force
+    foreach ($f in 'pdfium.dll', 'PDFPowerThumbs.dll') { Copy-Item (Join-Path $root "bin\$f") (Join-Path $dir $f) -Force }
+}
+try {
+    Copy-AppFiles
 } catch {
-    throw "Could not replace $exe. Close all PDF Power windows and run the installer again."
+    Stop-ThumbnailHosts
+    Start-Sleep -Milliseconds 500
+    try { Copy-AppFiles } catch { throw "Could not replace the files in $dir. Close all PDF Power windows and run the installer again." }
 }
 Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') (Join-Path $dir 'uninstall.ps1') -Force
 
@@ -86,6 +99,23 @@ $lnk.WorkingDirectory = $dir
 $lnk.IconLocation = "$exe,0"
 $lnk.Description = 'Fast, lightweight PDF viewer'
 $lnk.Save()
+
+# File Explorer thumbnails: a .NET COM thumbnail handler that draws page 1. Explorer runs it in its own
+# isolated process and reads the cover from the PDF; nothing is written into the files.
+$thumbClsid = '{8E8824D5-31F8-4E62-906D-F885D40F8DA6}'
+$thumbIid   = '{e357fccd-a995-4576-b01f-234630154e96}'   # IThumbnailProvider
+$server = @{
+    'Class'          = 'PdfPower.Thumbnails.ThumbnailProvider'
+    'Assembly'       = 'PDFPowerThumbs, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null'
+    'RuntimeVersion' = 'v4.0.30319'
+    'CodeBase'       = 'file:///' + (Join-Path $dir 'PDFPowerThumbs.dll').Replace('\', '/')
+}
+Set-Key "$classes\CLSID\$thumbClsid" @{ '' = 'PDF Power Thumbnail Provider' }
+Set-Key "$classes\CLSID\$thumbClsid\InprocServer32" ($server + @{ '' = 'mscoree.dll'; 'ThreadingModel' = 'Both' })
+Set-Key "$classes\CLSID\$thumbClsid\InprocServer32\1.0.0.0" $server
+Set-Key "$classes\CLSID\$thumbClsid\Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}" @{}
+Set-Key "$classes\.pdf\ShellEx\$thumbIid" @{ '' = $thumbClsid }
+Set-Key "$classes\$progId\ShellEx\$thumbIid" @{ '' = $thumbClsid }
 
 # Tell Explorer that file associations changed
 Add-Type -Namespace PdfPowerSetup -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, System.IntPtr a, System.IntPtr b);'

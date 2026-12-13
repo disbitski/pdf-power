@@ -58,10 +58,10 @@ namespace PdfPower
             }
         }
 
-        /// <summary>Runs Ensure for one file on a background STA thread (COM needs one), ignoring the result.</summary>
-        public static void EnsureInBackground(string path)
+        /// <summary>Runs work on a low-priority background STA thread (shell COM needs one), ignoring failures.</summary>
+        public static void RunInBackground(Action work)
         {
-            var t = new Thread(() => Ensure(path));
+            var t = new Thread(() => { try { work(); } catch { } });
             t.SetApartmentState(ApartmentState.STA);
             t.IsBackground = true;
             t.Priority = ThreadPriority.BelowNormal;

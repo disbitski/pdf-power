@@ -53,7 +53,7 @@ namespace PdfPower
         {
             var c = new Cover { Name = Path.GetFileNameWithoutExtension(path) };
             string password = null;
-            bool asked = false;
+            bool asked = false, triedSaved = false;
             while (true)
             {
                 try
@@ -66,10 +66,17 @@ namespace PdfPower
                         c.Image = d.Render(0, scale, RectangleF.Empty);
                         if (c.Image == null) c.Note = "Could not be read";
                     }
+                    if (asked && password != null) PasswordStore.SaveForFile(path, password); // typed in, so remember it
                     return c;
                 }
                 catch (Exception ex)
                 {
+                    if (ex.HResult == PdfDoc.WrongPasswordHResult && !triedSaved)
+                    {
+                        triedSaved = true;
+                        password = PasswordStore.LookupFile(path);
+                        if (password != null) continue;
+                    }
                     if (ex.HResult == PdfDoc.WrongPasswordHResult && askPassword != null)
                     {
                         password = askPassword(Path.GetFileName(path), asked);

@@ -17,7 +17,7 @@ namespace PdfPower
         readonly MenuStrip menu;
         readonly PdfView view;
         readonly StatusBar status;
-        readonly ToolStripMenuItem printItem, fullscreenItem, thumbsItem, sheetItem;
+        readonly ToolStripMenuItem printItem, fullscreenItem, thumbsItem, sheetItem, forgetItem;
         bool busy;            // generating thumbnails or a cover sheet
         string busyText;      // progress shown in the status bar
         Task<PdfDoc> pendingOpen;
@@ -71,6 +71,7 @@ namespace PdfPower
             Add(thumbsItem, "For a &Folder...", "", GenerateThumbnailsForFolder);
             Add(thumbsItem, "For &Files...", "", GenerateThumbnailsForFiles);
             sheetItem = Add(file, "Create &Cover Sheet...", "", CreateCoverSheet);
+            forgetItem = Add(file, "Forget Saved &Passwords...", "", ForgetPasswords);
             file.DropDownItems.Add(new ToolStripSeparator());
             Add(file, "&Quit", "Ctrl+Q", Close);
 
@@ -211,7 +212,8 @@ namespace PdfPower
         async Task FinishOpen(string path, Task<PdfDoc> first)
         {
             Task<PdfDoc> attempt = first;
-            bool askedBefore = false;
+            bool askedBefore = false, triedSaved = false;
+            string password = null;
             while (true)
             {
                 try
@@ -219,8 +221,15 @@ namespace PdfPower
                     PdfDoc d = await attempt;
                     view.SetDocument(d);
                     Text = d.FileName + " - PDF Power";
-                    // Give File Explorer this PDF's cover thumbnail if it doesn't have one yet.
-                    if (ExplorerThumbnails.HandlerInstalled) ExplorerThumbnails.EnsureInBackground(d.FilePath);
+                    // Remember a typed password (so the cover can show in Explorer), then give File Explorer
+                    // this PDF's cover thumbnail if it doesn't have one yet.
+                    string toSave = askedBefore ? password : null;
+                    string file = d.FilePath;
+                    ExplorerThumbnails.RunInBackground(() =>
+                    {
+                        if (toSave != null) PasswordStore.SaveForFile(file, toSave);
+                        if (ExplorerThumbnails.HandlerInstalled) ExplorerThumbnails.Ensure(file);
+                    });
                     view.Focus();
                     UpdateStatus();
                     return;
@@ -229,9 +238,19 @@ namespace PdfPower
                 {
                     if (ex.HResult == PdfDoc.WrongPasswordHResult)
                     {
-                        string pw = PasswordDialog.Ask(this, Path.GetFileName(path), askedBefore);
-                        if (pw == null) return;
-                        askedBefore = true;
+                        string pw = null;
+                        if (!triedSaved)
+                        {
+                            triedSaved = true;
+                            pw = PasswordStore.LookupFile(path); // reads 128 KB, fast enough here
+                        }
+                        if (pw == null)
+                        {
+                            pw = PasswordDialog.Ask(this, Path.GetFileName(path), askedBefore);
+                            if (pw == null) return;
+                            askedBefore = true;
+                        }
+                        password = pw;
                         attempt = Task.Run(() => PdfDoc.Open(path, pw));
                         continue;
                     }
@@ -299,6 +318,7 @@ namespace PdfPower
         void UpdateStatus()
         {
             bool has = view.HasDocument;
+            forgetItem.Enabled = PasswordStore.Count > 0;
             printItem.Enabled = has;
             if (!has)
             {
@@ -371,7 +391,8 @@ namespace PdfPower
                     {
                         msg = "Cover thumbnails are ready for " + (files.Count - failed.Count) + " of " + files.Count + " PDFs.\n\n" +
                               "File Explorer shows them in Medium icons view or larger. If the folder is already open, press F5.";
-                        if (failed.Count > 0) msg += "\n\nNo cover for these (password-protected or damaged):\n" + NameList(failed);
+                        if (failed.Count > 0) msg += "\n\nNo cover for these (password-protected or damaged):\n" + NameList(failed) +
+                            "\n\nTo give a password-protected PDF its cover, open it once in PDF Power and enter the password.";
                     }
                     MessageBox.Show(this, msg, "PDF Power", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 });
@@ -435,6 +456,17 @@ namespace PdfPower
                     }
                 });
             });
+        }
+
+        void ForgetPasswords()
+        {
+            int n = PasswordStore.Count;
+            if (n == 0) return;
+            if (MessageBox.Show(this, "Forget the " + (n == 1 ? "password" : n + " passwords") + " PDF Power saved for password-protected PDFs?\n\n" +
+                    "You'll be asked again the next time you open them. Covers File Explorer already shows stay until the file changes.",
+                    "PDF Power", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            PasswordStore.ForgetAll();
+            UpdateStatus();
         }
 
         string AskPasswordOnUi(string fileName, bool retry)

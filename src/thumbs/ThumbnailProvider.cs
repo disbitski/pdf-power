@@ -90,6 +90,15 @@ namespace PdfPower.Thumbnails
             {
                 EnsurePdfium();
                 IntPtr doc = PdfiumNative.FPDF_LoadCustomDocument(ref access, null);
+                if (doc == IntPtr.Zero && PdfiumNative.FPDF_GetLastError() == 4 /* FPDF_ERR_PASSWORD */)
+                {
+                    // Password-protected: use the password saved when the PDF was unlocked in PDF Power, if any.
+                    string password = null;
+                    try { password = PasswordStore.Lookup(PasswordStore.Fingerprint(st.cbSize, reader.ReadExact)); }
+                    catch { }
+                    if (password != null)
+                        doc = PdfiumNative.FPDF_LoadCustomDocument(ref access, System.Text.Encoding.UTF8.GetBytes(password + "\0"));
+                }
                 if (doc == IntPtr.Zero) return IntPtr.Zero;
                 try
                 {
@@ -163,34 +172,41 @@ namespace PdfPower.Thumbnails
         sealed class StreamReader : IDisposable
         {
             readonly IStream stream;
-            byte[] buffer = new byte[65536];
+            byte[] blockBuffer = new byte[65536];
             IntPtr bytesRead = Marshal.AllocCoTaskMem(4);
 
             public StreamReader(IStream s) { stream = s; }
 
             public int GetBlock(IntPtr param, uint position, IntPtr buf, uint size)
             {
+                if (blockBuffer.Length < size) blockBuffer = new byte[size];
+                if (!ReadExact(position, blockBuffer, (int)size)) return 0;
+                Marshal.Copy(blockBuffer, 0, buf, (int)size);
+                return 1;
+            }
+
+            /// <summary>Reads exactly count bytes at offset into dest[0..count).</summary>
+            public bool ReadExact(long offset, byte[] dest, int count)
+            {
                 try
                 {
-                    if (buffer.Length < size) buffer = new byte[size];
-                    stream.Seek(position, 0 /* STREAM_SEEK_SET */, IntPtr.Zero);
+                    stream.Seek(offset, 0 /* STREAM_SEEK_SET */, IntPtr.Zero);
                     int done = 0;
-                    while (done < size)
+                    while (done < count)
                     {
-                        int want = (int)size - done;
-                        byte[] chunk = done == 0 ? buffer : new byte[want];
-                        stream.Read(chunk, want, bytesRead);
+                        int want = count - done;
+                        byte[] target = done == 0 ? dest : new byte[want];
+                        stream.Read(target, want, bytesRead);
                         int n = Marshal.ReadInt32(bytesRead);
-                        if (n <= 0) return 0;
-                        if (done > 0) System.Buffer.BlockCopy(chunk, 0, buffer, done, n);
+                        if (n <= 0) return false;
+                        if (done > 0) System.Buffer.BlockCopy(target, 0, dest, done, n);
                         done += n;
                     }
-                    Marshal.Copy(buffer, 0, buf, (int)size);
-                    return 1;
+                    return true;
                 }
                 catch
                 {
-                    return 0;
+                    return false;
                 }
             }
 

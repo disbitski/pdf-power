@@ -47,9 +47,11 @@ To uninstall, use **Settings > Apps > Installed apps > PDF Power > Uninstall**.
 
 ## Cover thumbnails and cover sheets
 
-**Thumbnails.** Once installed, File Explorer draws each PDF's cover by itself, in Medium icons view or larger. PDF Power also builds the thumbnail of any PDF you open, and **File > Generate Thumbnails** builds them ahead of time for a whole folder (with subfolders) or for files you pick, so big folders show covers straight away. Explorer keeps them in its own thumbnail cache; the PDF files are not changed. Password-protected PDFs keep the plain icon, since their cover can't be read without the password.
+**Thumbnails.** Once installed, File Explorer draws each PDF's cover by itself, in Medium icons view or larger. PDF Power also builds the thumbnail of any PDF you open, and **File > Generate Thumbnails** builds them ahead of time for a whole folder (with subfolders) or for files you pick, so big folders show covers straight away. Explorer keeps them in its own thumbnail cache; the PDF files are not changed. Password-protected PDFs get their cover too once you've opened them in PDF Power: the password you type is remembered (see below) and the thumbnail handler uses it.
 
-**Cover sheets.** **File > Create Cover Sheet...** asks for a folder and saves one JPEG or PNG with the cover of every PDF in it: three per row, the folder name on top and each file name under its cover. Files are in File Explorer's natural order, so `Issue-2` comes before `Issue-10`. Password-protected PDFs ask for their password (or get a placeholder if you skip them).
+**Saved passwords.** When you unlock a PDF, PDF Power remembers the password so the file opens without asking and its cover can show in Explorer. Each password is encrypted with Windows DPAPI for your user account (only your Windows login can decrypt it) and stored under `HKCU\Software\PDF Power\Passwords`. It's keyed by a fingerprint of the file's contents, because Explorer gives thumbnail handlers the file's contents but not its name. **File > Forget Saved Passwords** clears them, and uninstalling removes them.
+
+**Cover sheets.** **File > Create Cover Sheet...** asks for a folder and saves one JPEG or PNG with the cover of every PDF in it: three per row, the folder name on top and each file name under its cover. Files are in File Explorer's natural order, so `Issue-2` comes before `Issue-10`. Password-protected PDFs use their saved password, or ask for it (and get a placeholder if you skip them).
 
 ## Keys
 

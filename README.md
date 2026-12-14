@@ -111,3 +111,17 @@ Uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework6
 ## Third-party
 
 `third_party/pdfium` holds `pdfium.dll` from [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) (release chromium/8206, MIT). PDFium itself is BSD-3-Clause; its license and those of its bundled libraries are in `third_party/pdfium/licenses`.
+
+## License
+
+PDF Power's original project code is available under the [MIT License](LICENSE).
+Copyright (c) 2026 Dave Isbitski.
+
+Third-party components retain their own licenses and notices. The project
+license does not replace the [pdfium-binaries license](third_party/pdfium/LICENSE)
+or the [PDFium and bundled-library notices](third_party/pdfium/licenses/).
+
+The MIT license does not cover third-party artwork, magazine content, logos, or
+trademarks shown in the screenshots, including COMPUTE!'s Gazette covers and
+content. Those remain with their respective owners; this repository does not
+grant permission to reuse them. The magazine PDFs are not distributed here.
